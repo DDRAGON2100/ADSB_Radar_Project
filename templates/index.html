@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADS-B 1090ES SDR Virtual Radar & Spoofing Detection System</title>
+  <style>
+    :root {
+      --bg-app: #050912;
+      --bg-panel: #0b1322;
+      --bg-subcard: #080f1c;
+      --border: #1b2f4f;
+      --cyan: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: var(--bg-app);
+      color: var(--text-main);
+      font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    body { display: flex; flex-direction: column; }
+
+    /* Top Full-Width Alert Banner */
+    .top-alert-banner {
+      flex-shrink: 0;
+      background: linear-gradient(90deg, #450a0a 0%, #991b1b 50%, #450a0a 100%);
+      border-bottom: 1px solid #ef4444;
+      color: #fee2e2;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .top-alert-banner.nominal {
+      background: linear-gradient(90deg, #071222 0%, #0e2445 50%, #071222 100%);
+      border-bottom: 1px solid var(--border);
+      color: #bae6fd;
+      font-weight: 600;
+    }
+    .banner-pills {
+      display: flex;
+      gap: 12px;
+      font-size: 11px;
+      font-family: "Consolas", monospace;
+      white-space: nowrap;
+      align-items: center;
+    }
+    .banner-pills span b { color: #ffffff; }
+    .locate-spoof-btn {
+      background: #ef4444;
+      color: #fff;
+      border: 1px solid #fca5a5;
+      padding: 3px 9px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 800;
+      cursor: pointer;
+      animation: blinkBtn 1s infinite;
+    }
+    @keyframes blinkBtn {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.65; }
+    }
+
+    /* Main Workspace */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 425px;
+      gap: 10px;
+      padding: 10px;
+      overflow: hidden;
+    }
+
+    /* Left Radar Card */
+    .radar-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .card-header {
+      flex-shrink: 0;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(8, 15, 28, 0.85);
+    }
+    .card-header h2 { font-size: 13px; font-weight: 700; color: #e2e8f0; }
+    .card-header .subtitle { font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+    .header-actions { display: flex; align-items: center; gap: 7px; }
+    .badge-count {
+      background: #172847;
+      border: 1px solid #2b4c80;
+      color: var(--cyan);
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .radar-canvas-wrap {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #0d2244 0%, #061021 60%, #030711 100%);
+      overflow: hidden;
+    }
+    canvas#ppiCanvas { cursor: crosshair; }
+
+    /* Airline Color Legend Overlay */
+    .scope-guide {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: rgba(6, 11, 22, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 10px;
+      color: #cbd5e1;
+    }
+    .legend-group { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .legend-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    /* Right Column */
+    .right-column {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .panel {
+      flex-shrink: 0;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 11px;
+    }
+    .panel.traffic-panel {
+      flex: 1;
+      min-height: 130px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #172742;
+    }
+    .panel-head h3 { font-size: 12.5px; font-weight: 700; color: #f8fafc; }
+    .panel-head small { font-size: 10px; color: var(--text-muted); }
+
+    /* Aircraft Inspector */
+    .insp-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+      gap: 6px;
+    }
+    .insp-callsign { font-size: 13px; font-weight: 700; color: #ffffff; }
+    .insp-airline { font-size: 10.5px; color: #94a3b8; }
+    .pill-status {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .pill-nominal {
+      background: rgba(34, 197, 94, 0.16);
+      border: 1px solid var(--green);
+      color: #86efac;
+    }
+    .pill-spoof {
+      background: #dc2626;
+      border: 1px solid #fca5a5;
+      color: #ffffff;
+    }
+
+    .diagnostic-box {
+      background: rgba(15, 38, 71, 0.55);
+      border-left: 3px solid var(--cyan);
+      border-radius: 4px;
+      padding: 5px 8px;
+      font-size: 10px;
+      line-height: 1.35;
+      color: #cbd5e1;
+      margin-bottom: 6px;
+    }
+    .diagnostic-box.spoof {
+      background: rgba(153, 27, 27, 0.35);
+      border-left: 3px solid #ef4444;
+      color: #fecaca;
+      font-weight: 600;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+    .metric-box {
+      background: var(--bg-subcard);
+      border: 1px solid #182947;
+      border-radius: 5px;
+      padding: 4px 8px;
+    }
+    .metric-box .lbl { font-size: 8.8px; font-weight: 700; text-transform: uppercase; color: #7dd3fc; }
+    .metric-box .val { font-size: 11px; font-weight: 700; color: #ffffff; font-family: "Consolas", monospace; }
+
+    /* Traffic List */
+    .filter-input {
+      flex-shrink: 0;
+      width: 100%;
+      background: var(--bg-subcard);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      margin-bottom: 5px;
+    }
+    .filter-input:focus { outline: none; border-color: var(--cyan); }
+
+    .traffic-list {
+      flex: 1;
+      min-height: 75px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .traffic-row {
+      background: var(--bg-subcard);
+      border: 1px solid #182947;
+      border-radius: 6px;
+      padding: 5px 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+    .traffic-row:hover, .traffic-row.selected { border-color: var(--cyan); background: #10203b; }
+    .traffic-row.spoofed {
+      border-color: var(--red);
+      background: rgba(153, 27, 27, 0.35);
+    }
+    .tr-main { font-size: 11.5px; font-weight: 700; color: #f8fafc; }
+    .tr-sub { font-size: 9.8px; color: var(--text-muted); font-family: "Consolas", monospace; }
+    .badge-ok {
+      background: rgba(34, 197, 94, 0.15);
+      border: 1px solid #22c55e;
+      color: #86efac;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 800;
+    }
+    .badge-spoof {
+      background: #dc2626;
+      border: 1px solid #f87171;
+      color: #ffffff;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 800;
+    }
+
+    /* Controls */
+    .ctrl-inputs {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 5px;
+      margin-bottom: 5px;
+    }
+    .ctrl-inputs label { display: block; font-size: 9.5px; color: var(--text-muted); margin-bottom: 2px; }
+    .ctrl-inputs input {
+      width: 100%;
+      background: var(--bg-subcard);
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 4px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-family: "Consolas", monospace;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      margin-bottom: 5px;
+    }
+    button {
+      background: #162642;
+      border: 1px solid #2a4778;
+      color: #e2e8f0;
+      padding: 5px 8px;
+      border-radius: 5px;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #1e355c; border-color: var(--cyan); }
+    button.btn-blue { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+    button.btn-red { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fecaca; }
+    button.btn-red.active { background: #dc2626; color: #fff; }
+    button.btn-amber { background: rgba(245, 158, 11, 0.18); border-color: #f59e0b; color: #fde68a; }
+    button.btn-purple { background: rgba(168, 85, 247, 0.2); border-color: #a855f7; color: #e9d5ff; }
+  </style>
+</head>
+<body>
+  <!-- Full-Width Security & Research Telemetry Banner -->
+  <div class="top-alert-banner nominal" id="topBanner">
+    <div id="bannerText">
+      SYSTEM NOMINAL: 1090 MHz SDR Receiver Active — EM Coherent Sync + RFFI + TDoA Spoof Guard Verified
+    </div>
+    <div class="banner-pills">
+      <button class="locate-spoof-btn" id="btnLocateSpoof" style="display:none;" onclick="locateSpoofAircraft()">
+        🎯 POINT TO SPOOF ON RADAR
+      </button>
+      <span>POD: <b id="hudPod">99%</b></span>
+      <span>POI: <b id="hudPoi">100%</b></span>
+      <span>CRC-24: <b id="hudValid">0</b></span>
+      <span>SPOOF: <b id="hudAlerts">0</b></span>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- Left: Interactive PPI Radar Scope -->
+    <div class="radar-card">
+      <div class="card-header">
+        <div>
+          <h2>Live Radar Scope (Click aircraft to Inspect)</h2>
+          <div class="subtitle" id="scopeSubtitle">
+            Center: 28.5562°N, 77.1000°E (VIDP Delhi) · Range: 60 NM · Dotted Line Behind Every Aircraft
+          </div>
+        </div>
+        <div class="header-actions">
+          <button onclick="toggleTrafficView()" id="btnViewMode" style="padding:3px 8px; font-size:10.5px;">View: 10 Corridors</button>
+          <div class="badge-count" id="aircraftBadge">10 Aircraft</div>
+        </div>
+      </div>
+
+      <div class="radar-canvas-wrap" id="radarStage">
+        <canvas id="ppiCanvas"></canvas>
+
+        <div class="scope-guide">
+          <div class="legend-group">
+            <span><i class="legend-dot" style="background:#38bdf8"></i>IndiGo (IGO)</span>
+            <span><i class="legend-dot" style="background:#fb923c"></i>Air India (AIC)</span>
+            <span><i class="legend-dot" style="background:#c084fc"></i>Vistara (VTI)</span>
+            <span><i class="legend-dot" style="background:#facc15"></i>SpiceJet (SEJ)</span>
+            <span><i class="legend-dot" style="background:#34d399"></i>Akasa (AKJ)</span>
+            <span><i class="legend-dot" style="background:#ef4444; box-shadow:0 0 6px #ef4444;"></i><b>SPOOF TARGET (RED VECTOR LOCK)</b></span>
+          </div>
+          <div>Dotted Trail = Live Trajectory</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column -->
+    <div class="right-column">
+      <!-- 1. Aircraft Inspector -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Aircraft Inspector & Security Diagnosis</h3>
+          <small id="inspSeen">Seen --:--:--</small>
+        </div>
+
+        <div class="insp-title-row">
+          <div>
+            <div class="insp-callsign" id="inspTitle">Select an aircraft on radar</div>
+            <div class="insp-airline" id="inspAirline">Click any plane or dotted route to inspect telemetry & spoof analysis</div>
+          </div>
+          <span class="pill-status pill-nominal" id="inspBadge">NOMINAL</span>
+        </div>
+
+        <div class="diagnostic-box" id="inspDiagnosis">
+          All physical-layer RF fingerprints (CFO/CPO), TDoA timing residuals, and Mode-S CRC-24 checksums are within normal aviation bounds.
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="metric-box">
+            <div class="lbl">ALTITUDE & SQUAWK</div>
+            <div class="val" id="mAlt">—</div>
+          </div>
+          <div class="metric-box">
+            <div class="lbl">SPEED & HEADING</div>
+            <div class="val" id="mSpd">—</div>
+          </div>
+          <div class="metric-box">
+            <div class="lbl">COORDINATES (CPR)</div>
+            <div class="val" id="mPos">—</div>
+          </div>
+          <div class="metric-box">
+            <div class="lbl">RANGE & BEARING</div>
+            <div class="val" id="mRng">—</div>
+          </div>
+          <div class="metric-box">
+            <div class="lbl">EM CFO / CPO SYNC</div>
+            <div class="val" id="mEm">—</div>
+          </div>
+          <div class="metric-box">
+            <div class="lbl">RFFI & TDoA RESIDUAL</div>
+            <div class="val" id="mSec">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Detected Traffic List -->
+      <div class="panel traffic-panel">
+        <div class="panel-head">
+          <h3>Detected Traffic</h3>
+          <small>Spoofed Flights Pinned Top</small>
+        </div>
+
+        <input type="text" class="filter-input" id="searchBox" placeholder="Filter Callsign or ICAO (e.g., GHOST9, VTI881, IGO619)..." oninput="renderTrafficList()" />
+
+        <div class="traffic-list" id="trafficList"></div>
+      </div>
+
+      <!-- 3. Research-Paper Controls -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3>SDR DSP & Spoof Attack Simulation</h3>
+          <small id="dspBadge">Ind-CGRU: ON</small>
+        </div>
+
+        <div class="ctrl-inputs">
+          <div>
+            <label>Receiver Lat</label>
+            <input type="number" step="0.001" id="inpLat" value="28.5562" />
+          </div>
+          <div>
+            <label>Receiver Lon</label>
+            <input type="number" step="0.001" id="inpLon" value="77.1000" />
+          </div>
+          <div>
+            <label>Range (NM)</label>
+            <input type="number" min="10" max="250" step="5" id="inpRange" value="60" oninput="updateRangeLabel()" />
+          </div>
+        </div>
+
+        <div class="btn-grid">
+          <button class="btn-blue" onclick="applyConfig()">Update Scope</button>
+          <button onclick="clearRadar()">Reset Trails & Alerts</button>
+        </div>
+        <div class="btn-grid">
+          <button class="btn-red" id="btnGhost" onclick="toggleGhost()">Inject Ghost (GHOST9)</button>
+          <button class="btn-amber" onclick="triggerRffiSpoof()">Test RFFI Spoof (VTI881)</button>
+        </div>
+        <div class="btn-grid" style="margin-bottom:0;">
+          <button class="btn-purple" onclick="triggerTdoaSpoof()">Test TDoA Spoof (AIC402)</button>
+          <button id="btnCgru" onclick="toggleCgru()">Ind-CGRU Filter: ON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("ppiCanvas");
+    const ctx = canvas.getContext("2d");
+    const stage = document.getElementById("radarStage");
+
+    let radarData = { aircraft: [], alerts: [], stats: {} };
+    let selectedIcao = null;
+    let sweepAngle = 0;
+    let pulsePhase = 0;
+    let clickableTargets = [];
+
+    function resizeCanvas() {
+      const size = Math.min(stage.clientWidth - 24, stage.clientHeight - 54);
+      canvas.width = Math.max(340, size);
+      canvas.height = Math.max(340, size);
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function updateRangeLabel() {
+      const lat = parseFloat(document.getElementById("inpLat").value) || 28.5562;
+      const lon = parseFloat(document.getElementById("inpLon").value) || 77.1000;
+      const rng = parseFloat(document.getElementById("inpRange").value) || 60;
+      document.getElementById("scopeSubtitle").textContent =
+        `Center: ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · Range: ${rng} NM · Dotted Line Behind Every Aircraft`;
+    }
+
+    function latLonToXY(lat, lon, refLat, refLon, maxRangeNm, cx, cy, radiusPx) {
+      const dLatNm = (lat - refLat) * 60.0;
+      const dLonNm = (lon - refLon) * 60.0 * Math.cos((refLat * Math.PI) / 180.0);
+      const scale = radiusPx / maxRangeNm;
+      return {
+        x: cx + dLonNm * scale,
+        y: cy - dLatNm * scale,
+      };
+    }
+
+    function drawRadar() {
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = Math.min(cx, cy) - 20;
+      const maxRange = parseFloat(document.getElementById("inpRange").value) || 60;
+      const refLat = radarData.stats.ref_lat || 28.5562;
+      const refLon = radarData.stats.ref_lon || 77.1000;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Deep Navy Tactical Radar Disc
+      const discGrad = ctx.createRadialGradient(cx, cy, 10, cx, cy, radius);
+      discGrad.addColorStop(0, "rgba(29, 78, 216, 0.22)");
+      discGrad.addColorStop(1, "rgba(10, 18, 36, 0.72)");
+      ctx.fillStyle = discGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4 Concentric Range Rings
+      const rings = 4;
+      for (let i = 1; i <= rings; i++) {
+        const r = (radius / rings) * i;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = i === rings ? "rgba(56, 189, 248, 0.55)" : "rgba(56, 189, 248, 0.24)";
+        ctx.lineWidth = i === rings ? 1.6 : 1;
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
+        ctx.font = "10px Consolas, monospace";
+        ctx.fillText(`${((maxRange / rings) * i).toFixed(1).replace(".0", "")} NM`, cx + 5, cy - r + 12);
+      }
+
+      // Crosshairs + Center Delhi Receiver Beacon
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(cx - radius, cy); ctx.lineTo(cx + radius, cy);
+      ctx.moveTo(cx, cy - radius); ctx.lineTo(cx, cy + radius);
+      ctx.stroke();
+
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating Radar Sweep Beam
+      sweepAngle = (sweepAngle + 0.022) % (Math.PI * 2);
+      pulsePhase = (pulsePhase + 0.1) % (Math.PI * 2);
+
+      const sweepGrad = ctx.createConicGradient(sweepAngle - 0.35, cx, cy);
+      sweepGrad.addColorStop(0, "rgba(56, 189, 248, 0)");
+      sweepGrad.addColorStop(1, "rgba(56, 189, 248, 0.25)");
+      ctx.fillStyle = sweepGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, sweepAngle - 0.35, sweepAngle);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(sweepAngle) * radius, cy + Math.sin(sweepAngle) * radius);
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.78)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      clickableTargets = [];
+      const placedLabels = [];
+
+      for (const ac of radarData.aircraft) {
+        const pt = latLonToXY(ac.lat, ac.lon, refLat, refLon, maxRange, cx, cy, radius);
+        if (Math.hypot(pt.x - cx, pt.y - cy) > radius + 8) continue;
+
+        clickableTargets.push({ x: pt.x, y: pt.y, ac });
+        const isSelected = ac.icao === selectedIcao;
+        const routeColor = ac.spoofed ? "#ef4444" : (ac.color || "#38bdf8");
+
+        // 1. GUARANTEED DOTTED ROUTE TRAIL BEHIND EVERY SINGLE AIRCRAFT
+        ctx.save();
+        ctx.beginPath();
+        if (ac.trail && ac.trail.length > 1) {
+          ac.trail.forEach((p, idx) => {
+            const tp = latLonToXY(p[0], p[1], refLat, refLon, maxRange, cx, cy, radius);
+            if (idx === 0) ctx.moveTo(tp.x, tp.y);
+            else ctx.lineTo(tp.x, tp.y);
+          });
+          ctx.lineTo(pt.x, pt.y);
+        } else {
+          // Fallback back-projected dotted tail so even 1-frame tracks show a dotted path
+          const backRad = (((ac.heading_deg || 0) + 180) * Math.PI) / 180.0;
+          ctx.moveTo(pt.x + Math.sin(backRad) * 28, pt.y - Math.cos(backRad) * 28);
+          ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = routeColor;
+        ctx.globalAlpha = ac.spoofed || isSelected ? 1.0 : 0.85;
+        ctx.lineWidth = ac.spoofed || isSelected ? 2.6 : 2.0;
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. VISUAL RADAR VECTOR POINTER FROM CENTER TO SELECTED OR SPOOFED AIRCRAFT
+        if (ac.spoofed || isSelected) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(pt.x, pt.y);
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = ac.spoofed ? "rgba(239, 68, 68, 0.85)" : "rgba(34, 197, 94, 0.75)";
+          ctx.lineWidth = ac.spoofed ? 2.0 : 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 3. PULSING RED LOCK RING & TACTICAL BRACKETS FOR SPOOF TARGET
+        if (ac.spoofed) {
+          const pulseR = 17 + Math.sin(pulsePhase) * 6;
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = "rgba(239, 68, 68, 0.25)";
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (isSelected) {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 14, 0, Math.PI * 2);
+          ctx.strokeStyle = "#22c55e";
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+
+        // 4. DIRECTIONAL AIRCRAFT TRIANGLE
+        const hdgRad = ((ac.heading_deg || 0) * Math.PI) / 180.0;
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(hdgRad);
+        ctx.fillStyle = routeColor;
+        ctx.beginPath();
+        ctx.moveTo(0, -8);
+        ctx.lineTo(5.5, 6);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(-5.5, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // 5. CALLSIGN LABEL (Spoofed flight gets glowing red pill box on radar)
+        const lx = pt.x + 12;
+        const ly = pt.y + 4;
+        const isPriority = isSelected || ac.spoofed || !ac.callsign.startsWith("ICAO-");
+        const overlaps = placedLabels.some((b) => Math.abs(b.x - lx) < 96 && Math.abs(b.y - ly) < 15);
+
+        if (isPriority || !overlaps) {
+          placedLabels.push({ x: lx, y: ly });
+          if (ac.spoofed) {
+            ctx.fillStyle = "#dc2626";
+            ctx.fillRect(lx - 3, ly - 11, 138, 16);
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 10.5px Segoe UI, sans-serif";
+            ctx.fillText(`⚠ SPOOF: ${ac.callsign}`, lx, ly);
+          } else {
+            ctx.fillStyle = isSelected ? "#86efac" : routeColor;
+            ctx.font = "bold 10.5px Segoe UI, sans-serif";
+            ctx.fillText(`${ac.callsign} (${ac.icao})`, lx, ly);
+          }
+        }
+      }
+
+      requestAnimationFrame(drawRadar);
+    }
+
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      let best = null;
+      let bestDist = 24;
+      for (const t of clickableTargets) {
+        const d = Math.hypot(t.x - mx, t.y - my);
+        if (d < bestDist) {
+          bestDist = d;
+          best = t.ac;
+        }
+      }
+      if (best) {
+        selectedIcao = best.icao;
+        updateInspector();
+        renderTrafficList();
+      }
+    });
+
+    function locateSpoofAircraft() {
+      const spoofedAc = radarData.aircraft.find((a) => a.spoofed);
+      if (spoofedAc) {
+        selectedIcao = spoofedAc.icao;
+        // Auto-adjust radar range if spoof target is outside current range
+        const curRange = parseFloat(document.getElementById("inpRange").value) || 60;
+        if (spoofedAc.range_nm && spoofedAc.range_nm > curRange) {
+          document.getElementById("inpRange").value = Math.ceil(spoofedAc.range_nm / 15) * 15;
+          updateRangeLabel();
+        }
+        updateInspector();
+        renderTrafficList();
+      }
+    }
+
+    function updateInspector() {
+      const ac = radarData.aircraft.find((a) => a.icao === selectedIcao) || radarData.aircraft[0];
+      if (!ac) return;
+      if (!selectedIcao) selectedIcao = ac.icao;
+
+      document.getElementById("inspTitle").textContent = `${ac.callsign} · ICAO ${ac.icao}`;
+      document.getElementById("inspTitle").style.color = ac.spoofed ? "#fca5a5" : (ac.color || "#ffffff");
+      document.getElementById("inspAirline").textContent = `${ac.airline} · Feed: ${ac.source} · Frames: ${ac.msg_count}`;
+      document.getElementById("inspSeen").textContent = `Seen ${ac.last_seen_str || "--:--:--"}`;
+
+      const badge = document.getElementById("inspBadge");
+      const diagBox = document.getElementById("inspDiagnosis");
+      if (ac.spoofed) {
+        badge.textContent = "SPOOF THREAT";
+        badge.className = "pill-status pill-spoof";
+        diagBox.className = "diagnostic-box spoof";
+        diagBox.textContent = ac.diagnostic_summary || (ac.spoof_reasons || []).join(" ");
+      } else {
+        badge.textContent = "NOMINAL";
+        badge.className = "pill-status pill-nominal";
+        diagBox.className = "diagnostic-box";
+        diagBox.textContent = ac.diagnostic_summary;
+      }
+
+      document.getElementById("mAlt").textContent =
+        `${ac.altitude_ft != null ? ac.altitude_ft.toLocaleString() + " ft" : "—"} · SQK ${ac.squawk || "2000"}`;
+      document.getElementById("mSpd").textContent =
+        `${ac.speed_kt != null ? Math.round(ac.speed_kt) + " kt" : "—"} · ${ac.heading_deg != null ? Math.round(ac.heading_deg) + "°" : "—"}`;
+      document.getElementById("mPos").textContent =
+        ac.lat != null ? `${ac.lat.toFixed(4)}, ${ac.lon.toFixed(4)}` : "—";
+      document.getElementById("mRng").textContent =
+        `${ac.range_nm ?? "—"} NM · BRG ${ac.bearing_deg ?? "—"}°`;
+      document.getElementById("mEm").textContent =
+        `${ac.cfo_hz} Hz · ${ac.cpo_deg}°`;
+      document.getElementById("mSec").textContent =
+        `RFFI ${ac.rffi_confidence}% · TDoA ${ac.tdoa_residual_ns}ns`;
+    }
+
+    function renderTrafficList() {
+      const q = document.getElementById("searchBox").value.trim().toUpperCase();
+      const filtered = radarData.aircraft.filter(
+        (a) => !q || (a.callsign && a.callsign.includes(q)) || a.icao.includes(q)
+      );
+
+      const listEl = document.getElementById("trafficList");
+      listEl.innerHTML = filtered
+        .map((ac) => {
+          const isSel = ac.icao === selectedIcao;
+          const dotColor = ac.spoofed ? "#ef4444" : (ac.color || "#38bdf8");
+          return `
+            <div class="traffic-row ${isSel ? "selected" : ""} ${ac.spoofed ? "spoofed" : ""}"
+                 onclick="selectAircraft('${ac.icao}')">
+              <div>
+                <div class="tr-main" style="color:${ac.spoofed ? "#fca5a5" : dotColor}">
+                  ● ${ac.callsign} (${ac.icao})
+                </div>
+                <div class="tr-sub">
+                  Alt ${ac.altitude_ft ?? "---"} ft · ${ac.speed_kt ? Math.round(ac.speed_kt) : "---"} kt · RFFI ${ac.rffi_confidence}%
+                </div>
+              </div>
+              <span class="${ac.spoofed ? "badge-spoof" : "badge-ok"}">
+                ${ac.spoofed ? "SPOOF" : "OK"}
+              </span>
+            </div>`;
+        })
+        .join("");
+    }
+
+    function selectAircraft(icao) {
+      selectedIcao = icao;
+      updateInspector();
+      renderTrafficList();
+    }
+
+    async function pollRadar() {
+      try {
+        const res = await fetch("/api/radar");
+        radarData = await res.json();
+
+        const count = radarData.stats.active_tracks || 0;
+        document.getElementById("aircraftBadge").textContent = `${count} Aircraft`;
+        document.getElementById("hudPod").textContent = `${radarData.stats.pod_pct || 99.0}%`;
+        document.getElementById("hudPoi").textContent = `${radarData.stats.poi_pct || 100.0}%`;
+        document.getElementById("hudValid").textContent = radarData.stats.valid_crc_frames || 0;
+        document.getElementById("hudAlerts").textContent = radarData.stats.spoofed_tracks || 0;
+
+        const banner = document.getElementById("topBanner");
+        const bannerText = document.getElementById("bannerText");
+        const locateBtn = document.getElementById("btnLocateSpoof");
+        const spoofedAc = radarData.aircraft.find((a) => a.spoofed);
+
+        if (spoofedAc) {
+          banner.className = "top-alert-banner";
+          locateBtn.style.display = "inline-block";
+          bannerText.textContent = `[SPOOF ALERT] ${spoofedAc.callsign} (${spoofedAc.icao}) at ${spoofedAc.range_nm} NM, Bearing ${spoofedAc.bearing_deg}°`;
+        } else {
+          banner.className = "top-alert-banner nominal";
+          locateBtn.style.display = "none";
+          bannerText.textContent =
+            "SYSTEM NOMINAL: 1090 MHz SDR Receiver Active — EM Coherent Sync + RFFI + TDoA Spoof Guard Verified";
+        }
+
+        const ghostBtn = document.getElementById("btnGhost");
+        if (radarData.sim_state?.ghost_active) {
+          ghostBtn.classList.add("active");
+          ghostBtn.textContent = "Stop Ghost (GHOST9)";
+        } else {
+          ghostBtn.classList.remove("active");
+          ghostBtn.textContent = "Inject Ghost (GHOST9)";
+        }
+
+        const cgruOn = radarData.sim_state?.ind_cgru_enabled;
+        document.getElementById("btnCgru").textContent = `Ind-CGRU Filter: ${cgruOn ? "ON" : "OFF"}`;
+        document.getElementById("dspBadge").textContent = `Ind-CGRU: ${cgruOn ? "ON" : "OFF"}`;
+
+        const corridorOnly = radarData.sim_state?.corridor_only_view;
+        document.getElementById("btnViewMode").textContent = corridorOnly
+          ? "View: 10 Corridors"
+          : "View: All Delhi 35";
+
+        updateInspector();
+        renderTrafficList();
+      } catch (err) {
+        console.error("Radar poll error:", err);
+      }
+    }
+
+    async function applyConfig() {
+      updateRangeLabel();
+      const lat = parseFloat(document.getElementById("inpLat").value);
+      const lon = parseFloat(document.getElementById("inpLon").value);
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat, lon }),
+      });
+      pollRadar();
+    }
+
+    async function toggleGhost() {
+      await fetch("/api/spoof/ghost", { method: "POST" });
+      await pollRadar();
+      locateSpoofAircraft();
+    }
+
+    async function triggerRffiSpoof() {
+      await fetch("/api/spoof/rffi", { method: "POST" });
+      await pollRadar();
+      locateSpoofAircraft();
+    }
+
+    async function triggerTdoaSpoof() {
+      await fetch("/api/spoof/tdoa", { method: "POST" });
+      await pollRadar();
+      locateSpoofAircraft();
+    }
+
+    async function toggleCgru() {
+      await fetch("/api/dsp/cgru", { method: "POST" });
+      pollRadar();
+    }
+
+    async function toggleTrafficView() {
+      await fetch("/api/view/toggle", { method: "POST" });
+      pollRadar();
+    }
+
+    async function clearRadar() {
+      await fetch("/api/clear", { method: "POST" });
+      selectedIcao = null;
+      pollRadar();
+    }
+
+    setInterval(pollRadar, 1000);
+    pollRadar();
+    drawRadar();
+  </script>
+</body>
+</html>
